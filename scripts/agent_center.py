@@ -231,16 +231,20 @@ class AgentCenter:
             "恢复或重新签发前核对未提交现场、活动作业、原写入者、遗留队列与剩余预算；"
             "原写入者或作业仍活动时不得启动第二执行者。沿用失败历史及停止条件。\n" + message
         )
+        inputs = [{"type": "text", "text": text, "text_elements": []}]
         if state == "active":
             result = self.rpc.call("turn/steer", {
                 "threadId": self.thread_id, "expectedTurnId": active[0]["id"],
-                "input": [{"type": "text", "text": text, "text_elements": []}],
+                "input": inputs,
             })
             return {"method": "turn/steer", "result": result}
-        skill = self._skill()
+        if kind == "task":
+            skill = self._skill()
+            inputs[0]["text"] = f"${skill['name']}\n{text}"
+            inputs.append(skill)
         result = self.rpc.call("turn/start", {
             "threadId": self.thread_id, "cwd": self.target["cwd"],
-            "input": [{"type": "text", "text": f"${skill['name']}\n{text}", "text_elements": []}, skill],
+            "input": inputs,
         })
         return {"method": "turn/start", "result": result}
 

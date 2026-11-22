@@ -92,7 +92,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(result["turns"][0]["items"][0]["aggregatedOutput"], "原始失败：输入版本不符")
         self.assertEqual(rpc.assert_full, "full")
 
-    def test_idle_uses_discovered_structured_skill_without_model_overrides(self):
+    def test_idle_task_uses_discovered_structured_skill_without_model_overrides(self):
         rpc, center = self.make()
         result = self.send(center)
         method, request = rpc.calls[-1]
@@ -102,11 +102,29 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(set(request), {"threadId", "cwd", "input"})
         self.assertEqual(result["method"], "turn/start")
 
+    def test_idle_and_resumed_threads_receive_non_task_messages_as_text(self):
+        for state in ("idle", "notLoaded"):
+            for kind in ("query", "notice", "correction", "result", "pr", "request", "ack"):
+                with self.subTest(state=state, kind=kind):
+                    rpc, center = self.make(state)
+                    rpc.skill_enabled = False
+                    issuer = "development" if kind == "result" else "research"
+                    self.send(center, kind=kind, issuer=issuer, message="请回读原消息。")
+                    method, request = rpc.calls[-1]
+                    self.assertEqual(method, "turn/start")
+                    self.assertEqual([item["type"] for item in request["input"]], ["text"])
+                    text = request["input"][0]["text"]
+                    self.assertIn(f"消息类型：{kind}", text)
+                    self.assertIn("请回读原消息。", text)
+                    self.assertNotIn("$codex-stage-orchestrator", text)
+                    self.assertNotIn("skills/list", [method for method, _ in rpc.calls])
+
     def test_active_steers_exact_turn_and_never_starts_another(self):
         rpc, center = self.make("active")
         self.send(center, kind="correction")
         self.assertEqual(rpc.calls[-1][0], "turn/steer")
         self.assertEqual(rpc.calls[-1][1]["expectedTurnId"], "live-turn")
+        self.assertEqual([item["type"] for item in rpc.calls[-1][1]["input"]], ["text"])
         self.assertNotIn("turn/start", [method for method, _ in rpc.calls])
 
     def test_interrupted_turn_with_running_job_does_not_reissue(self):
@@ -161,6 +179,7 @@ class RoutingTests(unittest.TestCase):
         self.send(center)
         resumes = [params for method, params in rpc.calls if method == "thread/resume"]
         self.assertEqual(resumes, [{"threadId": "bound-thread", "excludeTurns": True}])
+        self.assertEqual(rpc.calls[-1][1]["input"][1]["type"], "skill")
         self.assertFalse(any(method in {"thread/start", "thread/fork", "thread/compact/start"} for method, _ in rpc.calls))
 
     def test_unknown_state_never_sends(self):
